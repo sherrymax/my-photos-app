@@ -1,4 +1,4 @@
-import React, { useState, useCallback } from 'react';
+import React, { useState, useCallback, useEffect } from 'react';
 import {
   View,
   Text,
@@ -9,11 +9,14 @@ import {
   Alert,
   TextInput,
   Modal,
+  ActivityIndicator,
 } from 'react-native';
+import { useFocusEffect } from '@react-navigation/native';
 import { Ionicons } from '@expo/vector-icons';
 import ErrorHandler from '../utils/errorHandler';
 import Validators from '../utils/validators';
 import SafeOps from '../utils/safeOps';
+import * as photoService from '../photoService';
 
 interface Album {
   id: string;
@@ -25,9 +28,48 @@ interface Album {
 
 export default function AlbumsScreen({ navigation }) {
   const [albums, setAlbums] = useState<Album[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [newAlbumName, setNewAlbumName] = useState('');
   const [isCreating, setIsCreating] = useState(false);
+
+  const loadAlbums = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const fetchedAlbums = await photoService.getAlbums();
+
+      if (!Array.isArray(fetchedAlbums) || fetchedAlbums.length === 0) {
+        setAlbums([]);
+        return;
+      }
+
+      // Convert fetched albums to Album interface
+      const formattedAlbums: Album[] = fetchedAlbums.map((album: any) => ({
+        id: album.id,
+        name: album.name,
+        count: album.photos ? album.photos.length : 0,
+        thumbnail: album.thumbnail,
+        createdAt: new Date(album.createdAt || new Date()),
+      }));
+
+      setAlbums(formattedAlbums);
+      ErrorHandler.log('AlbumsScreen', 'loadAlbums', `Loaded ${formattedAlbums.length} albums`, 'info');
+    } catch (err) {
+      const errorMessage = err instanceof Error ? err.message : 'Failed to load albums';
+      setError(errorMessage);
+      ErrorHandler.log('AlbumsScreen', 'loadAlbums', errorMessage, 'error');
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useFocusEffect(
+    useCallback(() => {
+      loadAlbums();
+    }, [loadAlbums])
+  );
 
   const handleCreateAlbum = useCallback(async () => {
     try {
@@ -35,7 +77,7 @@ export default function AlbumsScreen({ navigation }) {
 
       // Validate album name
       const sanitizedName = Validators.sanitizeString(newAlbumName, 100);
-      
+
       if (!Validators.isValidString(sanitizedName, 1, 100)) {
         ErrorHandler.log('AlbumsScreen', 'handleCreateAlbum', 'Invalid album name', 'warning');
         Alert.alert(
@@ -64,20 +106,21 @@ export default function AlbumsScreen({ navigation }) {
         return;
       }
 
-      // Create new album with validation
-      const newAlbum: Album = {
-        id: `album-${Date.now()}`,
-        name: sanitizedName,
-        count: 0,
-        createdAt: new Date(),
-      };
+      // Create album in backend
+      const createdAlbum = await photoService.createAlbum(sanitizedName);
 
-      // Validate new album object
-      if (!Validators.isValidAlbum(newAlbum)) {
-        throw new Error('Failed to create valid album object');
+      if (!createdAlbum) {
+        throw new Error('Failed to create album');
       }
 
-      // Update state safely
+      // Update state with new album
+      const newAlbum: Album = {
+        id: createdAlbum.id,
+        name: createdAlbum.name,
+        count: 0,
+        createdAt: new Date(createdAlbum.createdAt || new Date()),
+      };
+
       setAlbums((prevAlbums) => {
         if (!Array.isArray(prevAlbums)) {
           return [newAlbum];
@@ -91,7 +134,8 @@ export default function AlbumsScreen({ navigation }) {
       setShowCreateModal(false);
       Alert.alert('Success', `Album "${sanitizedName}" created!`, [{ text: 'OK' }]);
     } catch (error) {
-      ErrorHandler.log('AlbumsScreen', 'handleCreateAlbum', error, 'error');
+      const errorMsg = error instanceof Error ? error.message : 'Unknown error';
+      ErrorHandler.log('AlbumsScreen', 'handleCreateAlbum', errorMsg, 'error');
       Alert.alert(
         'Error',
         'Failed to create album. Please try again.',
@@ -187,7 +231,25 @@ export default function AlbumsScreen({ navigation }) {
 
   return (
     <View style={styles.container}>
-      {albums.length === 0 ? (
+      {loading ? (
+        <View style={styles.emptyContainer}>
+          <ActivityIndicator size="large" color="#007AFF" />
+          <Text style={styles.emptyText}>Loading albums...</Text>
+        </View>
+      ) : error ? (
+        <View style={styles.emptyContainer}>
+          <Ionicons name="alert-circle-outline" size={64} color="#FF3B30" />
+          <Text style={styles.emptyText}>Error Loading Albums</Text>
+          <Text style={styles.emptySubtext}>{error}</Text>
+          <TouchableOpacity
+            style={styles.createButton}
+            onPress={loadAlbums}
+          >
+            <Ionicons name="refresh" size={20} color="#fff" />
+            <Text style={styles.createButtonText}>Try Again</Text>
+          </TouchableOpacity>
+        </View>
+      ) : albums.length === 0 ? (
         <View style={styles.emptyContainer}>
           <Ionicons name="albums-outline" size={64} color="#ccc" />
           <Text style={styles.emptyText}>No albums yet</Text>
@@ -304,6 +366,11 @@ const styles = StyleSheet.create({
     fontSize: 16,
     color: '#999',
     marginVertical: 12,
+  },
+  emptySubtext: {
+    fontSize: 14,
+    color: '#999',
+    marginBottom: 20,
   },
   createButton: {
     flexDirection: 'row',

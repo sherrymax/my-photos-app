@@ -54,8 +54,10 @@ export default function SearchScreen({ navigation }) {
       style={styles.resultItem}
       onPress={() =>
         navigation.navigate('PhotoDetail', {
+          id: item.id,
           uri: item.uri,
           title: item.name,
+          source: 'search',
         })
       }
     >

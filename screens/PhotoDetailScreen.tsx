@@ -1,4 +1,4 @@
-import React, { useState, useCallback } from 'react';
+import React, { useState, useCallback, useEffect } from 'react';
 import {
   View,
   Image,
@@ -11,6 +11,8 @@ import {
   SafeAreaView,
   Alert,
   ActivityIndicator,
+  Modal,
+  FlatList,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import ErrorHandler from '../utils/errorHandler';
@@ -27,6 +29,12 @@ interface PhotoDetailRouteParams {
     rating?: number;
     description?: string;
   };
+  source?: 'grid' | 'timeline' | 'album';
+  sourceData?: {
+    currentPage?: number;
+    albumId?: string;
+    monthKey?: string;
+  };
 }
 
 interface PhotoDetailProps {
@@ -39,8 +47,10 @@ interface PhotoDetailProps {
 export default function PhotoDetailScreen({ route, navigation }: PhotoDetailProps) {
   // Safely extract and validate route params
   const params = SafeOps.safeGet<PhotoDetailRouteParams>(route, 'params', {});
-  const uri = Validators.isValidFileUri(params.uri) ? params.uri : '';
+  const uri = params.uri && (typeof params.uri === 'string') ? params.uri : '';
   const title = Validators.sanitizeString(params.title || 'Photo', 100);
+  const source = params.source || 'grid';
+  const sourceData = params.sourceData || {};
   
   // Validate and parse metadata
   const metadata = Validators.isValidMetadata(params.metadata) ? params.metadata : undefined;
@@ -56,6 +66,10 @@ export default function PhotoDetailScreen({ route, navigation }: PhotoDetailProp
     Array.isArray(metadata?.keywords) ? metadata!.keywords.join(', ') : ''
   );
   const [isSaving, setIsSaving] = useState(false);
+  const [albums, setAlbums] = useState<any[]>([]);
+  const [showAlbumModal, setShowAlbumModal] = useState(false);
+  const [loadingAlbums, setLoadingAlbums] = useState(false);
+  const [isAddingToAlbum, setIsAddingToAlbum] = useState(false);
 
   const handleSave = useCallback(async () => {
     setIsSaving(true);
@@ -146,6 +160,72 @@ export default function PhotoDetailScreen({ route, navigation }: PhotoDetailProp
     }
   }, []);
 
+  const loadAlbums = useCallback(async () => {
+    setLoadingAlbums(true);
+    try {
+      const fetchedAlbums = await photoService.getAlbums();
+      if (Array.isArray(fetchedAlbums)) {
+        setAlbums(fetchedAlbums);
+      }
+    } catch (error) {
+      ErrorHandler.log('PhotoDetailScreen', 'loadAlbums', error, 'error');
+    } finally {
+      setLoadingAlbums(false);
+    }
+  }, []);
+
+  const handleAddToAlbum = useCallback(async (albumId: string) => {
+    if (!params?.id) {
+      Alert.alert('Error', 'Photo ID is missing');
+      return;
+    }
+
+    setIsAddingToAlbum(true);
+    try {
+      await photoService.addPhotosToAlbum(albumId, [params.id]);
+
+      ErrorHandler.log(
+        'PhotoDetailScreen',
+        'handleAddToAlbum',
+        `Added photo to album: ${albumId}`,
+        'info'
+      );
+
+      Alert.alert('Success', 'Photo added to album!', [{ text: 'OK' }]);
+      setShowAlbumModal(false);
+    } catch (error) {
+      const errorMsg = error instanceof Error ? error.message : 'Unknown error';
+      ErrorHandler.log('PhotoDetailScreen', 'handleAddToAlbum', errorMsg, 'error');
+      Alert.alert('Error', 'Failed to add photo to album');
+    } finally {
+      setIsAddingToAlbum(false);
+    }
+  }, [params?.id]);
+
+  const handleShowAlbumModal = useCallback(async () => {
+    setShowAlbumModal(true);
+    await loadAlbums();
+  }, [loadAlbums]);
+
+  const handleBackPress = useCallback(() => {
+    if (source === 'grid' && sourceData.currentPage) {
+      // Navigate back to grid with the specific page
+      navigation.navigate('Home', {
+        screen: 'PhotoGrid',
+        params: { targetPage: sourceData.currentPage },
+      });
+    } else if (source === 'timeline') {
+      // Navigate back to timeline
+      navigation.navigate('Home', {
+        screen: 'Timeline',
+      });
+    } else {
+      // Default back action
+      navigation.goBack();
+    }
+    ErrorHandler.log('PhotoDetailScreen', 'handleBackPress', `Navigated back from ${source}`, 'info');
+  }, [navigation, source, sourceData]);
+
   const renderStars = useCallback(() => {
     return (
       <View style={styles.starsContainer}>
@@ -165,6 +245,14 @@ export default function PhotoDetailScreen({ route, navigation }: PhotoDetailProp
       </View>
     );
   }, [rating, isSaving, handleRatingChange]);
+
+  useEffect(() => {
+    navigation.setOptions({
+      headerShown: true,
+      headerTitle: title,
+      headerBackVisible: true,
+    });
+  }, [navigation, title]);
 
   return (
     <SafeAreaView style={styles.container}>
@@ -271,15 +359,68 @@ export default function PhotoDetailScreen({ route, navigation }: PhotoDetailProp
           <Ionicons name="share-social-outline" size={24} color="#007AFF" />
           <Text style={styles.actionLabel}>Share</Text>
         </TouchableOpacity>
-        <TouchableOpacity style={styles.actionButton}>
-          <Ionicons name="pencil-outline" size={24} color="#007AFF" />
-          <Text style={styles.actionLabel}>Edit</Text>
+        <TouchableOpacity style={styles.actionButton} onPress={handleShowAlbumModal}>
+          <Ionicons name="albums-outline" size={24} color="#007AFF" />
+          <Text style={styles.actionLabel}>Add to Album</Text>
         </TouchableOpacity>
         <TouchableOpacity style={styles.actionButton}>
           <Ionicons name="trash-outline" size={24} color="#FF3B30" />
           <Text style={styles.actionLabel}>Delete</Text>
         </TouchableOpacity>
       </View>
+
+      <Modal
+        visible={showAlbumModal}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setShowAlbumModal(false)}
+      >
+        <View style={styles.modalOverlay}>
+          <View style={styles.albumModalContent}>
+            <View style={styles.albumModalHeader}>
+              <Text style={styles.albumModalTitle}>Add to Album</Text>
+              <TouchableOpacity onPress={() => setShowAlbumModal(false)}>
+                <Ionicons name="close" size={24} color="#000" />
+              </TouchableOpacity>
+            </View>
+
+            {loadingAlbums ? (
+              <View style={styles.albumModalLoading}>
+                <ActivityIndicator size="large" color="#007AFF" />
+                <Text style={styles.albumModalLoadingText}>Loading albums...</Text>
+              </View>
+            ) : albums.length === 0 ? (
+              <View style={styles.albumModalEmpty}>
+                <Ionicons name="albums-outline" size={48} color="#ccc" />
+                <Text style={styles.albumModalEmptyText}>No albums available</Text>
+                <Text style={styles.albumModalEmptySubtext}>Create an album first</Text>
+              </View>
+            ) : (
+              <FlatList
+                data={albums}
+                renderItem={({ item: album }) => (
+                  <TouchableOpacity
+                    style={styles.albumListItem}
+                    onPress={() => handleAddToAlbum(album.id)}
+                    disabled={isAddingToAlbum}
+                  >
+                    <View style={styles.albumItemContent}>
+                      <Text style={styles.albumItemName}>{album.name}</Text>
+                      <Text style={styles.albumItemCount}>
+                        {album.photos ? album.photos.length : 0} photos
+                      </Text>
+                    </View>
+                    <Ionicons name="chevron-forward" size={20} color="#ccc" />
+                  </TouchableOpacity>
+                )}
+                keyExtractor={(item) => item.id}
+                scrollEnabled={true}
+                nestedScrollEnabled={true}
+              />
+            )}
+          </View>
+        </View>
+      </Modal>
     </SafeAreaView>
   );
 }
@@ -294,10 +435,11 @@ const styles = StyleSheet.create({
   },
   imageContainer: {
     width: '100%',
-    aspectRatio: 1,
+    height: 350,
     backgroundColor: '#f0f0f0',
     justifyContent: 'center',
     alignItems: 'center',
+    marginBottom: 16,
   },
   image: {
     width: '100%',
@@ -409,5 +551,79 @@ const styles = StyleSheet.create({
     fontSize: 12,
     color: '#007AFF',
     fontWeight: '500',
+  },
+  modalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0, 0, 0, 0.5)',
+    justifyContent: 'flex-end',
+  },
+  albumModalContent: {
+    backgroundColor: '#fff',
+    borderTopLeftRadius: 16,
+    borderTopRightRadius: 16,
+    maxHeight: '80%',
+    paddingTop: 16,
+  },
+  albumModalHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingHorizontal: 16,
+    paddingBottom: 12,
+    borderBottomWidth: 1,
+    borderBottomColor: '#e0e0e0',
+  },
+  albumModalTitle: {
+    fontSize: 18,
+    fontWeight: '600',
+    color: '#000',
+  },
+  albumModalLoading: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    paddingVertical: 40,
+  },
+  albumModalLoadingText: {
+    fontSize: 14,
+    color: '#999',
+    marginTop: 12,
+  },
+  albumModalEmpty: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    paddingVertical: 40,
+  },
+  albumModalEmptyText: {
+    fontSize: 16,
+    color: '#999',
+    marginTop: 12,
+  },
+  albumModalEmptySubtext: {
+    fontSize: 14,
+    color: '#ccc',
+    marginTop: 8,
+  },
+  albumListItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: 12,
+    paddingHorizontal: 16,
+    borderBottomWidth: 1,
+    borderBottomColor: '#f0f0f0',
+  },
+  albumItemContent: {
+    flex: 1,
+  },
+  albumItemName: {
+    fontSize: 16,
+    fontWeight: '500',
+    color: '#000',
+  },
+  albumItemCount: {
+    fontSize: 12,
+    color: '#999',
+    marginTop: 4,
   },
 });

@@ -1,4 +1,5 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
+import { Animated } from 'react-native';
 import {
   View,
   FlatList,
@@ -9,6 +10,7 @@ import {
   Platform,
   Text,
   Alert,
+  ScrollView,
 } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import * as ImagePicker from 'expo-image-picker';
@@ -34,26 +36,19 @@ interface Photo {
   };
 }
 
-export default function PhotoGridScreen({ navigation }) {
+export default function PhotoGridScreen({ navigation, route }) {
   const [photos, setPhotos] = useState<Photo[]>([]);
   const [loading, setLoading] = useState(true);
-  const [isLoadingMore, setIsLoadingMore] = useState(false);
   const [isUploadingMultiple, setIsUploadingMultiple] = useState(false);
   const [currentPage, setCurrentPage] = useState(1);
   const [totalPages, setTotalPages] = useState(0);
   const [error, setError] = useState<string | null>(null);
 
-  const PHOTOS_PER_PAGE = 50;
+  const PHOTOS_PER_PAGE = 40;
 
   useEffect(() => {
     requestPermissions();
   }, []);
-
-  useFocusEffect(
-    useCallback(() => {
-      loadPhotos();
-    }, [])
-  );
 
   const requestPermissions = async () => {
     if (Platform.OS !== 'web') {
@@ -67,6 +62,10 @@ export default function PhotoGridScreen({ navigation }) {
   const loadPhotos = useCallback(async () => {
     setLoading(true);
     setError(null);
+
+    // Clear previous photos to free memory
+    setPhotos([]);
+
     try {
       console.log('Loading first page of photos...');
       const result = await apiService.getPhotosPaginated(1, PHOTOS_PER_PAGE);
@@ -93,35 +92,70 @@ export default function PhotoGridScreen({ navigation }) {
     }
   }, []);
 
-  const loadMorePhotos = useCallback(async () => {
-    if (isLoadingMore || currentPage >= totalPages) return;
+  const loadPage = useCallback(async (page: number) => {
+    if (page < 1 || page > totalPages || loading) return;
 
-    setIsLoadingMore(true);
+    setLoading(true);
+    setError(null);
+
+    // Clear previous photos to free memory
+    setPhotos([]);
+
+    // Give garbage collector time to run
+    await new Promise((resolve) => setTimeout(resolve, 100));
+
     try {
-      const nextPage = currentPage + 1;
-      console.log(`Loading page ${nextPage}...`);
+      console.log(`Loading page ${page}...`);
+      const result = await apiService.getPhotosPaginated(page, PHOTOS_PER_PAGE);
 
-      const result = await apiService.getPhotosPaginated(nextPage, PHOTOS_PER_PAGE);
+      console.log(`Page ${page}: Got ${result.photos.length} photos`);
 
-      console.log(`Page ${nextPage}: Got ${result.photos.length} more photos`);
-
-      setPhotos((prev) => [...prev, ...result.photos]);
-      setCurrentPage(nextPage);
+      // Only update if the data is valid
+      if (result.photos && Array.isArray(result.photos)) {
+        setPhotos(result.photos as Photo[]);
+        setCurrentPage(page);
+      }
 
       ErrorHandler.log(
         'PhotoGridScreen',
-        'loadMorePhotos',
-        `Loaded page ${nextPage}: ${result.photos.length} photos`,
+        'loadPage',
+        `Loaded page ${page}: ${result.photos.length} photos`,
         'info'
       );
     } catch (error) {
-      const errorMessage = error instanceof Error ? error.message : 'Failed to load more photos';
-      console.error('Error loading more photos:', errorMessage);
-      ErrorHandler.log('PhotoGridScreen', 'loadMorePhotos', errorMessage, 'error');
+      const errorMessage = error instanceof Error ? error.message : 'Failed to load photos';
+      console.error('Error loading photos:', errorMessage);
+      setError(errorMessage);
+      ErrorHandler.log('PhotoGridScreen', 'loadPage', errorMessage, 'error');
     } finally {
-      setIsLoadingMore(false);
+      setLoading(false);
     }
-  }, [currentPage, totalPages, isLoadingMore]);
+  }, [totalPages, loading]);
+
+  const handlePreviousPage = useCallback(() => {
+    if (currentPage > 1 && !loading) {
+      loadPage(currentPage - 1);
+    }
+  }, [currentPage, loadPage, loading]);
+
+  const handleNextPage = useCallback(() => {
+    if (currentPage < totalPages && !loading) {
+      loadPage(currentPage + 1);
+    }
+  }, [currentPage, totalPages, loadPage, loading]);
+
+  useFocusEffect(
+    useCallback(() => {
+      // Check if we're being asked to load a specific page
+      const targetPage = route?.params?.targetPage;
+      if (targetPage && targetPage > 0 && targetPage !== currentPage) {
+        loadPage(targetPage);
+      } else if (currentPage === 1 && photos.length === 0) {
+        // Only load initial photos if not already loaded
+        loadPhotos();
+      }
+    }, [])
+  );
 
   const detectAndParseXMP = async (imageUri: string, fileName: string) => {
     try {
@@ -259,36 +293,84 @@ export default function PhotoGridScreen({ navigation }) {
       uri: photo.uri,
       title: photo.name,
       metadata: photo.metadata || {},
+      source: 'grid',
+      sourceData: {
+        currentPage: currentPage,
+      },
     });
   };
 
-  const renderPhotoItem = ({ item }: { item: Photo }) => (
-    <TouchableOpacity
-      style={styles.photoContainer}
-      onPress={() => handlePhotoPress(item)}
-    >
-      <Image source={{ uri: item.uri }} style={styles.photo} />
-    </TouchableOpacity>
+  const PhotoGridItem = React.memo(
+    ({ item }: { item: Photo }) => (
+      <TouchableOpacity
+        style={styles.photoContainer}
+        onPress={() => handlePhotoPress(item)}
+      >
+        <Image source={{ uri: item.uri }} style={styles.photo} />
+      </TouchableOpacity>
+    )
   );
 
-  const renderFooter = () => {
-    if (!isLoadingMore) return null;
-    return (
-      <View style={styles.footer}>
-        <ActivityIndicator size="small" color="#007AFF" />
-        <Text style={styles.footerText}>Loading more...</Text>
+  const renderPhotoItem = useCallback(
+    ({ item }: { item: Photo }) => <PhotoGridItem item={item} />,
+    [handlePhotoPress]
+  );
+
+  const renderSkeletonLoader = () => (
+    <View style={styles.skeletonContainer}>
+      {Array.from({ length: 4 }).map((_, rowIndex) => (
+        <View key={`skeleton-row-${rowIndex}`} style={styles.skeletonRow}>
+          {Array.from({ length: 10 }).map((_, colIndex) => (
+            <View
+              key={`skeleton-${rowIndex}-${colIndex}`}
+              style={styles.skeletonItem}
+            />
+          ))}
+        </View>
+      ))}
+    </View>
+  );
+
+  const renderPaginationControls = () => (
+    <View style={styles.paginationContainer}>
+      <TouchableOpacity
+        style={[
+          styles.paginationButton,
+          currentPage === 1 && styles.paginationButtonDisabled,
+        ]}
+        onPress={handlePreviousPage}
+        disabled={currentPage === 1 || loading}
+      >
+        <Ionicons name="chevron-back" size={20} color="#007AFF" />
+        <Text style={styles.paginationButtonText}>Previous</Text>
+      </TouchableOpacity>
+
+      <View style={styles.paginationInfo}>
+        <Text style={styles.paginationText}>
+          Page {currentPage} of {totalPages}
+        </Text>
       </View>
-    );
-  };
+
+      <TouchableOpacity
+        style={[
+          styles.paginationButton,
+          currentPage === totalPages && styles.paginationButtonDisabled,
+        ]}
+        onPress={handleNextPage}
+        disabled={currentPage === totalPages || loading}
+      >
+        <Text style={styles.paginationButtonText}>Next</Text>
+        <Ionicons name="chevron-forward" size={20} color="#007AFF" />
+      </TouchableOpacity>
+    </View>
+  );
 
   return (
     <View style={styles.container}>
       {loading && photos.length === 0 ? (
-        <View style={styles.emptyContainer}>
-          <ActivityIndicator size="large" color="#007AFF" />
-          <Text style={styles.emptyText}>Loading photos...</Text>
-          <Text style={styles.emptySubtext}>This may take a moment...</Text>
-        </View>
+        <ScrollView style={styles.skeletonScrollContainer}>
+          {renderSkeletonLoader()}
+        </ScrollView>
       ) : error && photos.length === 0 ? (
         <View style={styles.emptyContainer}>
           <Ionicons name="alert-circle-outline" size={64} color="#FF3B30" />
@@ -324,17 +406,18 @@ export default function PhotoGridScreen({ navigation }) {
             data={photos}
             renderItem={renderPhotoItem}
             keyExtractor={(item) => item.id}
-            numColumns={3}
+            numColumns={10}
             columnWrapperStyle={styles.columnWrapper}
             contentContainerStyle={styles.listContent}
-            onEndReached={loadMorePhotos}
-            onEndReachedThreshold={0.5}
-            ListFooterComponent={renderFooter}
+            ListFooterComponent={renderPaginationControls}
             refreshing={loading}
             onRefresh={loadPhotos}
-            maxToRenderPerBatch={30}
-            updateCellsBatchingPeriod={50}
-            initialNumToRender={30}
+            removeClippedSubviews={true}
+            maxToRenderPerBatch={15}
+            updateCellsBatchingPeriod={75}
+            initialNumToRender={50}
+            windowSize={5}
+            scrollEventThrottle={16}
           />
           <TouchableOpacity
             style={[
@@ -427,15 +510,66 @@ const styles = StyleSheet.create({
   floatingButtonDisabled: {
     opacity: 0.6,
   },
-  footer: {
+  paginationContainer: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
     paddingVertical: 20,
-    justifyContent: 'center',
+    paddingHorizontal: 16,
+    backgroundColor: '#fff',
+    borderTopWidth: 1,
+    borderTopColor: '#e0e0e0',
+    gap: 12,
+  },
+  paginationButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingVertical: 10,
+    paddingHorizontal: 16,
+    borderRadius: 8,
+    backgroundColor: '#f5f5f5',
+    borderWidth: 1,
+    borderColor: '#e0e0e0',
+  },
+  paginationButtonDisabled: {
+    opacity: 0.5,
+  },
+  paginationButtonText: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: '#007AFF',
+  },
+  paginationInfo: {
+    flex: 1,
     alignItems: 'center',
   },
-  footerText: {
-    marginTop: 10,
-    color: '#007AFF',
+  paginationText: {
     fontSize: 14,
     fontWeight: '500',
+    color: '#666',
+  },
+  skeletonScrollContainer: {
+    flex: 1,
+    backgroundColor: '#fff',
+  },
+  skeletonContainer: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    paddingHorizontal: 4,
+    paddingVertical: 8,
+  },
+  skeletonItem: {
+    width: '9.5%',
+    aspectRatio: 1,
+    borderRadius: 4,
+    backgroundColor: '#e8e8e8',
+  },
+  skeletonRow: {
+    width: '100%',
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    paddingHorizontal: 4,
+    marginBottom: 4,
   },
 });
