@@ -1,0 +1,121 @@
+# Dependencies
+node_modules/
+/.pnp
+.pnp.js
+
+# Testing
+/coverage
+/.nyc_output
+
+# Production
+/build
+/dist
+/.next
+/out
+
+# Misc
+.DS_Store
+Thumbs.db
+*.pem
+*.key
+*.cert
+
+# Logs
+logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+lerna-debug.log*
+.pnpm-debug.log*
+
+# Environment variables
+.env
+.env.local
+.env.*.local
+.env.development.local
+.env.test.local
+.env.production.local
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.project
+.classpath
+.c9/
+*.launch
+.settings/
+*.sublime-workspace
+.DS_Store
+
+# OS
+.AppleDouble
+.LSOverride
+._*
+.Spotlight-V100
+.Trashes
+ehthumbs.db
+Thumbs.db
+
+# Expo
+.expo/
+.expo-shared/
+dist/
+npm-debug.*
+*.jks
+*.p8
+*.p12
+*.key
+*.mobileprovision
+*.orig.*
+web-build/
+
+# Turbo
+.turbo/
+turbo.log
+
+# Cache
+.cache/
+.eslintcache
+.parcel-cache
+.next/
+out/
+
+# Misc backend
+backend/node_modules/
+backend/.env
+backend/npm-debug.log*
+
+# Photos folder (data)
+/Users/sherry.mathews/Desktop/Photos_Export/
+
+# IDE files
+.classpath
+.eclipse
+.factorypath
+.project
+.pydevproject
+.settings
+.springBeans
+.sts4-cache
+.vscode
+.webassets-manifest
+.idea/
+*.iml
+*.sublime-project
+*.sublime-workspace
+.c9/
+*.launch
+.settings/
+*.sublime-workspace
+
+# System files
+.DS_Store
+.DS_Store?
+._*
+.Spotlight-V100
+.Trashes
+ehthumbs.db
